@@ -12,9 +12,10 @@ build/
 .ipynb_checkpoints/
 *.ipynb
 
-# IDEs
+# IDEs & agent scratch
 .vscode/
 .idea/
+.claude/
 *.swp
 *.swo
 *~
@@ -27,18 +28,23 @@ images1/
 Annotations/
 VisDrone2019-VID-val/
 
-# Training outputs (selective)
-runs/detect/yolov8s_*/
-!runs/detect/yolov8s_20260213_185302/
-runs/detect/
+# Training outputs (selective — keep canonical run metadata & best weights)
+runs/detect/*
+!runs/detect/yolov8s_20260224_1745502/
+runs/detect/yolov8s_20260224_1745502/*
+!runs/detect/yolov8s_20260224_1745502/args.yaml
+!runs/detect/yolov8s_20260224_1745502/results.csv
+!runs/detect/yolov8s_20260224_1745502/weights/
+runs/detect/yolov8s_20260224_1745502/weights/*
+!runs/detect/yolov8s_20260224_1745502/weights/best.pt
 runs/detect/videos/
 
-# Model weights (exclude all except best)
+# Model weights (exclude all except canonical best)
 *.pt
 *.pth
 .pt
 .pth
-!runs/detect/yolov8s_20260213_185302/weights/best.pt
+!runs/detect/yolov8s_20260224_1745502/weights/best.pt
 *.onnx
 *.engine
 
@@ -71,3 +77,6 @@ DIRECTORY_RECORD_FULL.json
 # Backups and migration archives
 backups/
 backups/*
+
+# Local documents
+*.docx
