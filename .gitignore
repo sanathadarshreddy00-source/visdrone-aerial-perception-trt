@@ -1,4 +1,5 @@
 # Python
+.venv/
 __pycache__/
 *.py[cod]
 *$py.class
@@ -12,7 +13,11 @@ build/
 .ipynb_checkpoints/
 *.ipynb
 
-# IDEs & agent scratch
+# Test & lint caches
+.pytest_cache/
+.ruff_cache/
+
+# IDEs & editor scratch
 .vscode/
 .idea/
 .claude/
@@ -21,14 +26,13 @@ build/
 *~
 
 # Data directories (large files)
+data/raw/
 dataset/images/
 dataset/labels/
-labels_converted/
-images1/
-Annotations/
-VisDrone2019-VID-val/
+dataset/ignored_regions/
+configs/visdrone_runtime.yaml
 
-# Training outputs (selective — keep canonical run metadata & best weights)
+# Training outputs (keep canonical v1 baseline metadata & best.pt)
 runs/detect/*
 !runs/detect/yolov8s_20260224_1745502/
 runs/detect/yolov8s_20260224_1745502/*
@@ -42,8 +46,6 @@ runs/detect/videos/
 # Model weights (exclude all except canonical best)
 *.pt
 *.pth
-.pt
-.pth
 !runs/detect/yolov8s_20260224_1745502/weights/best.pt
 *.onnx
 *.engine
@@ -57,11 +59,7 @@ runs/detect/videos/
 logs/
 *.log
 
-# Verification outputs
-verification_plots/
-predictions/
-
-# Temporary
+# Temporary & OS files
 *.tmp
 *.bak
 .DS_Store
@@ -69,14 +67,6 @@ Thumbs.db
 
 # Keep structure files
 !.gitkeep
-
-# Inventory and large generated records
-DIRECTORY_RECORD_FULL.csv
-DIRECTORY_RECORD_FULL.json
-
-# Backups and migration archives
-backups/
-backups/*
 
 # Local documents
 *.docx
