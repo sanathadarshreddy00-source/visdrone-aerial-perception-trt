@@ -1,0 +1,44 @@
+# Architecture & Engineering Decisions (`DECISIONS.md`)
+
+Single source of truth for project development context, historical baselines, and architectural trade-offs. Update this log whenever a milestone changes data policy, training strategy, runtime layout, or deployment boundaries.
+
+---
+
+## D-001 (2026-02 → 2026-12): Pivot from Custom YOLOv4 to Ultralytics & v1 Baseline Audit
+
+- **Context:** Twelve early custom PyTorch YOLOv4 runs failed (0% mAP due to 10x box lambda mismatch and low objectness confidence vs. a 7.23% mAP@0.5 MATLAB baseline). Switching to Ultralytics YOLOv8s produced canonical run `runs/detect/yolov8s_20260224_1745502/` (`36.35%` mAP@0.5, `21.21%` mAP@0.5:0.95, `47.10%` P, `36.35%` R at `imgsz=640`, `conf=0.001`).
+- **Audit Findings (2026-12-08):**
+  1. The v1 run trained on a random 80/20 split (`1,288` train / `322` val) of the `1,610`-image `VisDrone2019-DET-test-dev` subset (`legacy/splits_v1_leaked/`), leaving all `6,471` `DET-train` images unused.
+  2. Random frame splitting leaked **319 / 322 val images (99.1%)** from sequences present in train (`37/40` val sequences overlapped).
+  3. `optimizer="auto"` silently overrode `configs/experiment_config.yaml` SGD settings with AdamW (`lr0 ≈ 0.000714`), `scripts/06_video_inference.py` defaulted to `imgsz=384`, and neither FPS nor `AP_S/AP_M/AP_L` were recorded.
+- **Decision:** Preserve `runs/detect/yolov8s_20260224_1745502/` and `legacy/` untouched as the historical v1 reference, document all caveats transparently in `README.md`, and rebuild on clean data and modular engineering standards.
+
+## D-002 (2026-12): Hybrid Compute & Python/C++17 Language Boundary
+
+- **Context:** Local hardware is a Windows laptop with an RTX 3060 (6 GB VRAM), which bottlenecks `1280px` detector training, while edge deployment and robotics perception skills require C++17 + TensorRT + MOT rigor.
+- **Decision:**
+  - **Google Colab Pro (Python `src/visdrone/`):** Heavy `1280px` detector training on full `VisDrone2019-DET`.
+  - **Local RTX 3060 (Python + C++17 `cpp/`):** Data preparation, COCO/MOT evaluation, SAHI tiling ablation, ONNX export, TensorRT FP32/FP16/INT8 engine building/benchmarking, and C++17 Kalman/ByteTrack MOT with sparse optical-flow Camera Motion Compensation (CMC).
+
+## D-003 (2026-12): `src`-Layout Packaging, Runtime YAML & `uv` `.venv`
+
+- **Context:** Legacy conda `cv310` did not exist on the machine, scripts depended on `sys.path.insert` hacks and CWD-relative paths, and `configs/visdrone.yaml` hardcoded `E:\Projects\...`. Ultralytics can also misresolve relative `path:` entries against its global `datasets_dir` setting.
+- **Decision:**
+  1. Adopt `pyproject.toml` (`src`-layout `visdrone` package) installed into a repo-local Python 3.10 `.venv` via `uv` (`torch==2.6.0+cu124`, `ultralytics`, `pytest`, `ruff`).
+  2. Centralize all path resolution in `visdrone.utils.paths` with `VISDRONE_DATA_ROOT` override support for Colab Pro.
+  3. Keep `configs/visdrone.yaml` path-relative and materialize an absolute-path gitignored `configs/visdrone_runtime.yaml` at train/eval time via `write_ultralytics_data_yaml()`.
+
+## D-004 (2026-12): Official `VisDrone2019-DET` Split Policy & Overlap Auditing
+
+- **Context:** After removing the old external dataset copy, official `VisDrone2019-DET-{train,val,test-dev}` archives were downloaded into `data/raw/VisDrone2019/` (`6,471` / `548` / `1,610` matched pairs) and hardlinked into `dataset/` (`8,629` NTFS hardlinks, zero extra disk duplication). Automated checks in `verify_split_integrity()` revealed that the **official** `DET-train` (`208` sequences) and `DET-val` (`76` sequences) share `24` sequence prefixes affecting `28 / 548 (5.1%)` val images, whereas `DET-test-dev` (`61` sequences, `1,610` images) has **0** overlap with both.
+- **Decision:** Use the official benchmark split (`use_external_val: true`: `6,471` train / `548` val / `1,610` test-dev) for literature comparability while enforcing **0 file overlap everywhere** and **0 sequence overlap on held-out `test_dev`**, and explicitly logging the 24-sequence `train__val` overlap in `splits/split_manifest.json`. Keep `use_external_val: false` (deterministic sequence-grouped splitting) supported and tested.
+
+## D-005 (2026-12): Ignored-Region Sidecars & Config-Faithful Training
+
+- **Context:** VisDrone marks dense/ambiguous regions (`class_id == 0` or `score == 0`) as ignored regions; dropping them silently prevents faithful evaluation masking later. Meanwhile, legacy `04_train.py` hardcoded `workers=0`, `plots=False`, and `optimizer="auto"`.
+- **Decision:** Preserve pixel-space ignored boxes during conversion in `dataset/ignored_regions/{split}.json`, and validate training configs explicitly in `visdrone.training.trainer` (rejecting `optimizer="auto"` unless `allow_auto: true`; logging resolved config, git commit SHA, and split SHA-256 hashes per run).
+
+## D-006 (2026-12): Governance Separation, CI & Solo Git Discipline
+
+- **Context:** Mixing historical context into `AGENTS.md` bloats always-on agent rules, while local-only checks do not guard pushes.
+- **Decision:** Separate operational rules (`AGENTS.md`) from project history/ADRs (`DECISIONS.md`); use atomic Conventional Commits on `main` gated on explicit human review; pin `ruff` rules in `pyproject.toml`; add `.editorconfig` and a CPU-only GitHub Actions workflow (`.github/workflows/ci.yml`) running `ruff check` and `pytest -m "not integration"`.
