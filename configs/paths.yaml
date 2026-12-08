@@ -1,6 +1,6 @@
 data:
-  images: images1/images
-  annotations: Annotations/_train
+  images: ../_datasets/VisDrone2019/images1/images
+  annotations: ../_datasets/VisDrone2019/Annotations/_train
   labels: labels_converted
   dataset: dataset
   splits: splits

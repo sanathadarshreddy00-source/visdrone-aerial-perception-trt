@@ -97,7 +97,8 @@ def main(args):
         video_source = Path(args.video)
     else:
         # Default to VisDrone validation sequences
-        video_source = Path("VisDrone2019-VID-val/sequences")
+        # Shared dataset copy: E:\Projects\_datasets\VisDrone2019 (moved 2026-10-25)
+        video_source = Path(__file__).resolve().parents[2] / "_datasets" / "VisDrone2019" / "VisDrone2019-VID-val" / "sequences"
     
     if not video_source.exists():
         print(f"ERROR: Video source not found: {video_source}")

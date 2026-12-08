@@ -12,7 +12,7 @@ save_period: -1
 cache: false
 device: '0'
 workers: 0
-project: E:\Documents\DandA Notes\Deep Learning\Projects\Second Project\runs\detect
+project: runs/detect
 name: yolov8s_20260224_1745502
 exist_ok: false
 pretrained: true
@@ -106,4 +106,4 @@ auto_augment: randaugment
 erasing: 0.4
 cfg: null
 tracker: botsort.yaml
-save_dir: E:\Documents\DandA Notes\Deep Learning\Projects\Second Project\runs\detect\yolov8s_20260224_1745502
+save_dir: runs/detect/yolov8s_20260224_1745502

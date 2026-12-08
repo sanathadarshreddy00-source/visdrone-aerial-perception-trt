@@ -2,7 +2,7 @@
 # Dataset structure expected by Ultralytics YOLO
 
 # Dataset root path
-path: E:\Documents\DandA Notes\Deep Learning\Projects\Second Project\dataset
+path: E:\Projects\2026-02_yolov8-visdrone-detection\dataset
 
 # Relative paths to train and val image directories
 train: images/train
