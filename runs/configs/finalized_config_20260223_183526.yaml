@@ -1,0 +1,17 @@
+paths:
+  dataset_root: E:\Documents\DandA Notes\Deep Learning\Projects\Second Project\images1\images
+  labels_root: E:\Documents\DandA Notes\Deep Learning\Projects\Second Project\labels_converted
+  dataset_output: E:\Documents\DandA Notes\Deep Learning\Projects\Second Project\dataset
+  predictions_dir: E:\Documents\DandA Notes\Deep Learning\Projects\Second Project\predictions
+  runs_dir: E:\Documents\DandA Notes\Deep Learning\Projects\Second Project\runs
+hyperparameters:
+  batch: 16
+  learning_rate: 0.01
+  epochs: 50
+  seed: 42
+metadata:
+  project_name: Second Project - VisDrone YOLOv8
+  author: ''
+  created: '2026-02-23'
+  notes: Canonical master config. Environment variables prefixed with CONFIG_ override
+    values (see README).
