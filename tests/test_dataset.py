@@ -12,11 +12,18 @@ from visdrone.data import extract_sequence_id, verify_split_integrity
 from visdrone.utils import paths
 
 
-def _require_materialized() -> dict:
+def _load_split_manifest() -> dict:
     manifest_path = paths.SPLITS / "split_manifest.json"
     if not manifest_path.is_file():
-        pytest.skip("Dataset not materialized yet; run scripts/01_prepare_data.py first.")
+        pytest.skip("Split manifest not generated yet; run scripts/01_prepare_data.py first.")
     return json.loads(manifest_path.read_text(encoding="utf-8"))
+
+
+def _require_materialized() -> dict:
+    manifest = _load_split_manifest()
+    if not (paths.DATASET / "images" / "train").is_dir():
+        pytest.skip("Materialized dataset/ directory not present (expected in CI).")
+    return manifest
 
 
 def test_directory_structure_and_manifest_counts() -> None:
@@ -40,7 +47,7 @@ def test_directory_structure_and_manifest_counts() -> None:
 
 
 def test_zero_sequence_leakage_across_saved_manifests() -> None:
-    manifest = _require_materialized()
+    manifest = _load_split_manifest()
     assert manifest["file_overlaps"] == 0
     assert manifest["test_dev_sequence_overlaps"] == 0
 
