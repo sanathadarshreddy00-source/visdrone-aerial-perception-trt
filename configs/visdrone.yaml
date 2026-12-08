@@ -1,17 +1,13 @@
-# VisDrone Dataset Configuration for YOLOv8
-# Dataset structure expected by Ultralytics YOLO
+# VisDrone Dataset Configuration Template for Ultralytics YOLO
+# Runtime absolute path is materialized into configs/visdrone_runtime.yaml
+path: ../dataset
 
-# Dataset root path
-path: E:\Projects\2026-02_yolov8-visdrone-detection\dataset
-
-# Relative paths to train and val image directories
 train: images/train
 val: images/val
+test: images/test_dev
 
-# Number of classes
 nc: 10
 
-# Class names (indices 0-9, mapped from VisDrone 1-10)
 names:
   0: pedestrian
   1: people

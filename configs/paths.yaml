@@ -1,8 +1,17 @@
-data:
-  images: ../_datasets/VisDrone2019/images1/images
-  annotations: ../_datasets/VisDrone2019/Annotations/_train
-  labels: labels_converted
+raw:
+  data_root: data/raw/VisDrone2019
+  det_train_images: VisDrone2019-DET-train/images
+  det_train_annotations: VisDrone2019-DET-train/annotations
+  det_val_images: VisDrone2019-DET-val/images
+  det_val_annotations: VisDrone2019-DET-val/annotations
+  det_test_dev_images: VisDrone2019-DET-test-dev/images
+  det_test_dev_annotations: VisDrone2019-DET-test-dev/annotations
+  vid_val_sequences: VisDrone2019-VID-val/sequences
+  vid_val_annotations: VisDrone2019-VID-val/annotations
+
+processed:
   dataset: dataset
+  ignored_regions: dataset/ignored_regions
   splits: splits
 
 outputs:
@@ -13,7 +22,3 @@ outputs:
 logging:
   logs: logs
   runs_project: runs/detect
-
-misc:
-  backups: backups
-  temp: tmp

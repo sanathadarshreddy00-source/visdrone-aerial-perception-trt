@@ -1,15 +1,18 @@
-# Data location
+# Data Location
 
-The raw VisDrone2019 data that used to sit in this project now lives in one shared copy:
+Raw VisDrone2019 detection splits live locally inside `data/raw/VisDrone2019/` (gitignored):
 
-    E:\Projects\_datasets\VisDrone2019\
-        Annotations\_train
-        Annotations\annotations_test
-        VisDrone2019-VID-val\
-        images1\VisDrone2019-DET-test-challenge
-        images1\VisDrone2019-DET-train
-        images1\images
+```text
+data/raw/VisDrone2019/
+├── VisDrone2019-DET-train/      # 6,471 images + annotations
+├── VisDrone2019-DET-val/        # 548 images + annotations (official val split)
+└── VisDrone2019-DET-test-dev/   # 1,610 images + annotations (held-out test split)
+```
 
-The project's scripts/configs were updated on 2026-10-25 to read from the shared folder
-(via `../_datasets/VisDrone2019/...`), and the old empty `Annotations\` and `images1\` folders were removed.
-Moved on 2026-10-25; see E:\Projects\_MOVE_MANIFEST.csv.
+`VisDrone2019-VID-val/` (7 labeled video sequences for MOT evaluation) will be added under `data/raw/VisDrone2019/VisDrone2019-VID-val/` in Sprint 4.
+
+To point scripts to another dataset location (for example on Google Colab Pro), set `VISDRONE_DATA_ROOT`:
+
+```bash
+export VISDRONE_DATA_ROOT="/content/datasets/VisDrone2019"
+```

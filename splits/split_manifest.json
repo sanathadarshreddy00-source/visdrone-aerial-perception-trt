@@ -1,0 +1,88 @@
+{
+  "seed": 42,
+  "val_ratio_target": 0.15,
+  "val_ratio_actual": 0.078074,
+  "use_external_val": true,
+  "link_mode_requested": "hardlink",
+  "link_modes_used": {
+    "hardlink": 8629
+  },
+  "counts": {
+    "train": 6471,
+    "val": 548,
+    "test_dev": 1610
+  },
+  "unique_sequences": {
+    "train": 208,
+    "val": 76,
+    "test_dev": 61
+  },
+  "sequence_overlaps": 24,
+  "test_dev_sequence_overlaps": 0,
+  "sequence_overlap_details": {
+    "train__val": {
+      "sequences": [
+        "0000072",
+        "0000076",
+        "0000165",
+        "0000166",
+        "0000196",
+        "0000199",
+        "0000220",
+        "0000223",
+        "0000237",
+        "0000256",
+        "0000263",
+        "0000273",
+        "0000290",
+        "0000293",
+        "0000300",
+        "0000303",
+        "0000308",
+        "0000313",
+        "0000315",
+        "0000323",
+        "0000342",
+        "0000345",
+        "0000348",
+        "0000358"
+      ],
+      "sequence_count": 24,
+      "images_in_second_split": 28
+    }
+  },
+  "file_overlaps": 0,
+  "sha256": {
+    "train": "da19923e53e22f3af7fd28dd3fc0f2ceb8600c968eda81bdb26ce39ed55e4eed",
+    "val": "1dd2011d6584aea7ae415ea17e4ac9b2c798453a1876eab94c7c182ce99ee448",
+    "test_dev": "ed2a796623ba28c96be136781a2cc8135ba0924456cbe8f0f3b9f768f212243b"
+  },
+  "conversion_stats": {
+    "train": {
+      "total": 353550,
+      "kept": 343163,
+      "filtered_ignored": 10345,
+      "filtered_class": 0,
+      "filtered_size": 8
+    },
+    "val": {
+      "total": 40169,
+      "kept": 38759,
+      "filtered_ignored": 1410,
+      "filtered_class": 0,
+      "filtered_size": 0
+    },
+    "test_dev": {
+      "total": 77547,
+      "kept": 75101,
+      "filtered_ignored": 2445,
+      "filtered_class": 0,
+      "filtered_size": 1
+    }
+  },
+  "skipped_files": {
+    "det_train": [],
+    "det_val_external": [],
+    "det_test_dev": []
+  }
+}

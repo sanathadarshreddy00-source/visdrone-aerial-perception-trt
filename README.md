@@ -1,199 +1,112 @@
-# YOLOv8(PyTorch) — VisDrone Object Detection
+# YOLOv8 / VisDrone2019 — Aerial Object Detection, TensorRT & MOT
 
-One-line: Reproducible YOLOv8 detection pipeline for the VisDrone 2019 dataset — training, evaluation, and demo video generation.
+Reproducible aerial perception pipeline for the **VisDrone2019** dataset: leak-free sequence-grouped dataset preparation, config-faithful PyTorch/Ultralytics training (local & Google Colab Pro), and an upcoming C++17 TensorRT + Camera-Motion-Compensated MOT edge stack.
 
 ---
 
-## Quickstart
-
-- Create and activate environment (example):
+## Quickstart (Local `.venv` with `uv`)
 
 ```powershell
-conda create -n cv310 python=3.10 -y
-conda activate cv310
+# 1. Create repo-local Python 3.10 virtual environment
+uv venv --python 3.10 .venv
+
+# 2. Install PyTorch with CUDA support (RTX 3060 / CUDA 12.4)
+uv pip install --python .venv\Scripts\python.exe torch torchvision --index-url https://download.pytorch.org/whl/cu124
+
+# 3. Editable package install with dev tools (pytest, ruff)
+uv pip install --python .venv\Scripts\python.exe -e ".[dev]"
 ```
 
-- Install dependencies (if `requirements.txt` present):
+On Google Colab Pro (or when the raw dataset lives elsewhere), point `VISDRONE_DATA_ROOT` to your `VisDrone2019` folder before running scripts:
+
+```bash
+export VISDRONE_DATA_ROOT="/content/drive/MyDrive/datasets/VisDrone2019"
+```
+
+---
+
+## Project Structure
+
+- `AGENTS.md` — strict agent engineering, git, and verification rules.
+- `DECISIONS.md` — Architecture Decision Records (ADRs) and project context.
+- `.editorconfig` & `.github/workflows/ci.yml` — formatting rules and CPU lint/test CI.
+- `pyproject.toml` — `src`-layout package metadata (`visdrone`), `pytest`, and `ruff` configuration.
+- `configs/`
+  - `paths.yaml` — canonical dataset and output paths (`data/raw/VisDrone2019/`, `dataset/`, `splits/`).
+  - `visdrone.yaml` — path-relative Ultralytics dataset template (materialized to `configs/visdrone_runtime.yaml` at runtime).
+  - `train/baseline_640.yaml` — explicit training hyperparameters (no silent `optimizer="auto"` overrides).
+  - `eval/default.yaml` — evaluation and visualization settings.
+- `src/visdrone/` — installable Python library:
+  - `data/` — `VisDroneConverter` (YOLO conversion + ignored-region JSON sidecars) and `split.py` (sequence-grouped splitting + overlap verification).
+  - `training/` — config-faithful Ultralytics trainer logging git commit and split SHA-256 hashes.
+  - `evaluation/` — detector validation and deterministic sample prediction plotting.
+  - `inference/` — video and VisDrone image-sequence inference + MP4 compilation.
+  - `utils/` — `paths.py`, `logging.py`, `reproducibility.py`, `visualization.py`.
+- `scripts/` — thin CLI entry points:
+  - `01_prepare_data.py` — convert `DET-train` (6,471), `DET-val` (548), & `DET-test-dev` (1,610), verify zero sequence leakage, save `splits/` & `ignored_regions/`.
+  - `02_train.py` — train detector from YAML config.
+  - `03_evaluate.py` — evaluate checkpoint on `val` or held-out `test_dev`.
+  - `04_video_inference.py` — run inference on videos or `VisDrone2019-VID-val/sequences`.
+- `tests/` — `pytest` unit, dataset-integrity, and Ultralytics integration tests.
+- `splits/` — deterministic split lists (`det_train.txt`, `det_val.txt`, `det_test_dev.txt`, `split_manifest.json`). Note: the official `VisDrone2019-DET` benchmark split (`6,471` train / `548` val / `1,610` test-dev) has **0** sequence overlap on held-out `test_dev` and logs the upstream 24-sequence (`28 / 548 = 5.1%`) `DET-train` vs. `DET-val` overlap in `split_manifest.json`; setting `data.use_external_val: false` switches to a strict 0-overlap sequence-grouped split of `DET-train`.
+- `tools/` — path smoke-check utility (`check_paths.py`).
+- `legacy/` — archived pre-upgrade notes, leaked v1 split lists, and legacy configs.
+- `runs/detect/yolov8s_20260224_1745502/` — canonical v1 baseline checkpoint and logs (preserved untouched).
+
+---
+
+## Pipeline Usage
 
 ```powershell
-pip install -r requirements.txt
-# or at minimum:
-pip install ultralytics opencv-python pyyaml
-```
+# Step 1: Prepare full VisDrone2019-DET dataset (official 6,471/548/1,610 split; 0 test-dev overlap)
+.venv\Scripts\python.exe scripts\01_prepare_data.py --verify-samples 5
 
-- If Python cannot import `src`, set `PYTHONPATH` at project root before running scripts:
+# Optional: strict 0-overlap 85/15 sequence-grouped split of DET-train instead of official DET-val
+# Set data.use_external_val: false in configs/train/baseline_640.yaml before running 01_prepare_data.py
 
-```powershell
-$env:PYTHONPATH = "$(Get-Location)"
-```
- 
+# Step 2: Run unit + dataset integrity tests
+.venv\Scripts\pytest.exe -v -m "not integration"
 
-Successfully trained and deployed YOLOv8s for detecting 10 object classes in dense aerial imagery. The project demonstrates end-to-end pipeline development from data conversion to video inference, with emphasis on handling extreme small-object detection challenges under hardware constraints.
+# Step 3: Train leak-free 640px baseline
+.venv\Scripts\python.exe scripts\02_train.py --config configs\train\baseline_640.yaml
 
----
+# Step 4: Evaluate on unseen validation split (or --split test_dev for final reporting)
+.venv\Scripts\python.exe scripts\03_evaluate.py --weights runs\detect\yolov8s_20260224_1745502\weights\best.pt --split val --conf 0.001
 
-## 📁 Project Structure (selected files)
-
-Second Project/
-
-- `configs/` — dataset & experiment YAMLs (visdrone.yaml, experiment_config.yaml, paths.yaml)
-- `src/`
-	- `data/` — dataset loaders and transforms
-	- `utils/` — helper utilities
-		- `paths.py` — loads `configs/paths.yaml` (central path resolver)
-- `scripts/` — runnable pipeline scripts:
-	- `01_convert_annotations.py`, `02_verify_data.py`, `03_prepare_dataset.py`,
-		`04_train.py`, `05_evaluate.py`, `06_video_inference.py`
-- `tools/` — maintenance utilities:
-	- `generate_directory_record.py` (creates DIRECTORY_RECORD_FULL.{csv,json} — gitignored)
-	- `sanitize_directory_record.py` (emits DIRECTORY_RECORD_SUMMARY.json/.csv — commit-friendly)
-	- `purge_zero_byte_files.py` (safe purge helpers using inventory)
-- `runs/detect/` — experiment outputs and demo videos
-	- `yolov8s_20260224_1745502/` (canonical run: weights, args.yaml, predictions, demos)
-	- `videos/` (compiled demo MP4s, e.g. demo_YYYYMMDD_HHMMSS/)
-- `DEVELOPER_GUIDE.md`
-- `MIGRATION_MANIFEST_20260224_154353.csv` (manifest of moved legacy runs)
-- `DIRECTORY_RECORD_SUMMARY.json` (sanitized inventory snapshot — small, safe to commit)
-- `DIRECTORY_RECORD_FULL.csv/.json` (full inventory — large, gitignored; generated by `tools/`)
-- `README.md`
-- `.gitignore`
-
----
-
-## 🚀 Quick Start
-
-### 1. Install Dependencies
-
-```bash
-# Activate your conda environment
-conda activate cv310
-
-# Install requirements
-pip install -r requirements.txt
-```
-
-### 2. Run Pipeline
-
-Execute scripts in order:
-
-```bash
-# Step 1: Convert annotations (VisDrone → YOLO format)
-python scripts/01_convert_annotations.py
-
-# Step 2: Verify conversion visually
-python scripts/02_verify_data.py
-
-# Step 3: Prepare dataset (train/val split + file organization)
-python scripts/03_prepare_dataset.py
-
-# Step 4: Train YOLOv8 model
-python scripts/04_train.py
-
-# Evaluate canonical model (conf=0.001)
-python scripts/05_evaluate.py --weights runs/detect/yolov8s_20260224_1745502/weights/best.pt --conf 0.001
-
-# Generate demo video for a sequence
-python scripts/06_video_inference.py --video VisDrone2019-VID-val/sequences/uav0000137_00458_v --weights runs/detect/yolov8s_20260224_1745502/weights/best.pt --conf 0.3 --save
+# Step 5: Generate demo video on VisDrone2019-VID-val (requires VID-val sequences under data/raw/VisDrone2019/)
+.venv\Scripts\python.exe scripts\04_video_inference.py --video data\raw\VisDrone2019\VisDrone2019-VID-val\sequences\uav0000137_00458_v --weights runs\detect\yolov8s_20260224_1745502\weights\best.pt --conf 0.3 --imgsz 640
 ```
 
 ---
 
-- Experiment name: `yolov8s_20260224_1745502`
-- Weights: `runs/detect/yolov8s_20260224_1745502/weights/best.pt`
-- Training args (excerpt): `imgsz=640`, `batch=4`, `workers=0`, `seed=42`
-- Eval command used for reported metrics:
+## Historical Baseline (v1) & Audit Notes
 
-```bash
-python scripts/05_evaluate.py --weights runs/detect/yolov8s_20260224_1745502/weights/best.pt --conf 0.001
-```
+The original baseline run (`runs/detect/yolov8s_20260224_1745502/weights/best.pt`) is preserved for reference:
 
-Canonical metrics (validation, conf=0.001):
+- **Config:** `yolov8s.pt`, `imgsz=640`, `batch=4`, `epochs=100`, `seed=42` (`optimizer=auto` -> AdamW)
+- **Recorded validation metrics (`conf=0.001`):**
+  - mAP@0.5: **36.35%** | mAP@0.5:0.95: **21.21%** | Precision: **47.10%** | Recall: **36.35%**
+- **Per-class mAP@0.5:** `car` 73.78%, `bus` 66.97%, `truck` 56.66%, `van` 42.95%, `awning-tricycle` 29.25%, `motor` 27.14%, `pedestrian` 21.76%, `tricycle` 20.58%, `people` 13.75%, `bicycle` 10.69%.
+- **Example demo output:** `runs/detect/videos/demo_20260224_224656/uav0000137_00458_v.mp4` (233 frames).
 
-- mAP@0.5: **36.35%**
-- mAP@0.5:0.95: **21.21%**
-- Precision: **47.10%**
-- Recall: **36.35%**
-
-Per-class mAP@0.5 (conf=0.001):
-
-| Class | mAP@0.5 |
-|---|---:|
-| pedestrian | 21.76% |
-| people | 13.75% |
-| bicycle | 10.69% |
-| car | 73.78% |
-| van | 42.95% |
-| truck | 56.66% |
-| tricycle | 20.58% |
-| awning-tricycle | 29.25% |
-| bus | 66.97% |
-| motor | 27.14% |
-
-Demo examples (produced under `runs/detect/videos/`):
-
-- Example demo folder: `runs/detect/videos/demo_20260224_224656/`
-- Example MP4: `runs/detect/videos/demo_20260224_224656/uav0000137_00458_v.mp4` (233 frames processed)
+> [!WARNING]
+> **Methodological Caveats Found During Repo Audit:**
+> 1. The v1 baseline trained on a random 80/20 split (`1,288` train / `322` val) of the **1,610-image `DET-test-dev` subset** (`legacy/splits_v1_leaked/`), leaving all `6,471` images of `VisDrone2019-DET-train` unused.
+> 2. Because v1 split frames randomly rather than by flight sequence, **319 / 322 validation images (99.1%)** shared sequence prefixes with training frames (`37` of `40` val sequences overlapped with train), inflating the `36.35%` validation score.
+> 3. Inference latency/FPS and COCO size-bucketed metrics (`AP_S`, `AP_M`, `AP_L`) were not measured in v1.
 
 ---
 
-## Project layout (key folders)
+## Upgrade Roadmap
 
-- `configs/` — dataset and experiment YAMLs (`visdrone.yaml`, `experiment_config.yaml`, `paths.yaml`).
-- `src/` — reusable utilities (paths loader, reproducibility, visualization).
-- `scripts/` — runnable scripts: conversion, verification, prepare dataset, train, evaluate, video inference.
-- `tools/` — helper tools (inventory generation, maintenance).
-- `runs/detect/` — training experiment folders and demo outputs (weights and demo videos).
-- `VisDrone2019-VID-val/` — video sequences used for demo inference.
-
----
-
-## Script usage (short)
-
-- `scripts/01_convert_annotations.py`: Convert VisDrone annotations to YOLO format.
-- `scripts/02_verify_data.py`: Quick visual checks of conversion (saves verification plots).
-- `scripts/03_prepare_dataset.py`: Creates `dataset/` structure and train/val splits.
-- `scripts/04_train.py`: Trains YOLOv8 (reads `configs/experiment_config.yaml`).
-- `scripts/05_evaluate.py`: Evaluates a weights file on validation set and prints metrics (use `--conf` to change threshold).
-- `scripts/06_video_inference.py`: Runs inference on video files or VisDrone sequence folders, saves per-frame outputs and compiles MP4s.
-
-Examples:
-
-```bash
-python scripts/05_evaluate.py --weights runs/detect/yolov8s_20260224_1745502/weights/best.pt --conf 0.001
-
-python scripts/06_video_inference.py --video VisDrone2019-VID-val/sequences/uav0000137_00458_v --weights runs/detect/yolov8s_20260224_1745502/weights/best.pt --conf 0.3 --save
-```
-
----
-
-## Reproducibility
-
-To reproduce the canonical evaluation exactly:
-
-1. Ensure the environment matches `requirements.txt` (or install dependencies above).
-2. Set `PYTHONPATH` to project root if needed:
-
-```powershell
-$env:PYTHONPATH = "$(Get-Location)"
-```
-
-3. Run evaluation:
-
-```bash
-python scripts/05_evaluate.py --weights runs/detect/yolov8s_20260224_1745502/weights/best.pt --conf 0.001
-```
-
-Optional: regenerate demo video for a chosen sequence:
-
-```bash
-python scripts/06_video_inference.py --video VisDrone2019-VID-val/sequences/uav0000137_00458_v --weights runs/detect/yolov8s_20260224_1745502/weights/best.pt --conf 0.3 --save
-```
+1. **Sprint 1 (Complete):** Package (`src/visdrone/`, `pyproject.toml`), bug fixes, ignored-region preservation, full `6,471`-image `DET-train` sequence-grouped split + `1,610`-image held-out `DET-test-dev`, and `pytest` suite.
+2. **Sprint 2 (Colab Pro + Local Eval):** Leak-free `640px` baseline, `1280px` SOTA detector training, COCO size-bucketed error analysis (`AP_S`/`AP_M`/`AP_L`), and SAHI tiled inference ablation.
+3. **Sprint 3 (Local RTX 3060):** Deterministic ONNX export, C++17 TensorRT inference library (`FP32`/`FP16`/`INT8`) + `ctest`, latency and accuracy-parity benchmarking.
+4. **Sprint 4 (Local):** C++17 Kalman/ByteTrack-style MOT with sparse optical-flow Camera Motion Compensation (CMC), quantitatively evaluated (`HOTA`/`MOTA`/`IDF1`/IDSW) on `VisDrone2019-VID-val`.
 
 ---
 
 ## References
 
-- VisDrone 2019 Detection challenge: http://aiskyeye.com/
-- Ultralytics YOLOv8: https://github.com/ultralytics/ultralytics
-
----
+- VisDrone 2019 Detection & MOT Benchmarks: http://aiskyeye.com/
+- Ultralytics: https://github.com/ultralytics/ultralytics
