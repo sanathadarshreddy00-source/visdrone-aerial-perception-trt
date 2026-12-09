@@ -1,23 +1,39 @@
-"""Detector evaluation runner using centralized config and leak-free splits."""
+"""Detector evaluation runner using centralized config, latency timing, and det_metrics."""
 
 from __future__ import annotations
 
+import json
 import os
 import random
+import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import yaml
 
+from visdrone.data.convert import VisDroneConverter
+from visdrone.evaluation.det_metrics import (
+    ImageDetections,
+    evaluate_detections,
+    load_yolo_ground_truth,
+)
 from visdrone.utils import paths
+from visdrone.utils.logging import get_git_commit_hash
 from visdrone.utils.reproducibility import set_seed
 
 os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
 
 SPLIT_MAP = {
     "val": "val",
+    "test_dev": "test_dev",
+    "test": "test_dev",
+}
+
+ULTRALYTICS_SPLIT_MAP = {
+    "val": "val",
     "test_dev": "test",
-    "test": "test",
 }
 
 
@@ -30,6 +46,110 @@ def load_eval_config(config_path: Path | str) -> dict[str, Any]:
         return yaml.safe_load(f) or {}
 
 
+def _sync_cuda_if_available() -> None:
+    import torch
+
+    if torch.cuda.is_available():
+        torch.cuda.synchronize()
+
+
+def _device_info() -> dict[str, str]:
+    import torch
+
+    if torch.cuda.is_available():
+        return {"device": "cuda", "gpu_name": torch.cuda.get_device_name(0)}
+    return {"device": "cpu", "gpu_name": "cpu"}
+
+
+def collect_ultralytics_predictions(
+    model: Any,
+    image_paths: list[Path],
+    imgsz: int,
+    conf: float,
+    iou: float,
+    max_det: int,
+    warmup_images: int = 10,
+) -> tuple[dict[str, ImageDetections], dict[str, Any]]:
+    """Run batch=1 prediction across ``image_paths`` with warmup and synchronized GPU timing."""
+    if not image_paths:
+        raise ValueError("Cannot run prediction on empty image list.")
+
+    warmup_count = min(max(0, warmup_images), len(image_paths))
+    for img_path in image_paths[:warmup_count]:
+        model.predict(
+            source=str(img_path),
+            imgsz=imgsz,
+            conf=conf,
+            iou=iou,
+            max_det=max_det,
+            verbose=False,
+        )
+    _sync_cuda_if_available()
+
+    detections: dict[str, ImageDetections] = {}
+    latencies_ms: list[float] = []
+
+    for img_path in image_paths:
+        _sync_cuda_if_available()
+        t0 = time.perf_counter()
+        results = model.predict(
+            source=str(img_path),
+            imgsz=imgsz,
+            conf=conf,
+            iou=iou,
+            max_det=max_det,
+            verbose=False,
+        )
+        _sync_cuda_if_available()
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        latencies_ms.append(elapsed_ms)
+
+        boxes_obj = results[0].boxes if results else None
+        if boxes_obj is not None and len(boxes_obj) > 0:
+            xyxy = boxes_obj.xyxy.detach().cpu().numpy().astype(np.float64)
+            scores = boxes_obj.conf.detach().cpu().numpy().astype(np.float64)
+            cls_ids = boxes_obj.cls.detach().cpu().numpy().astype(np.int64)
+        else:
+            xyxy = np.zeros((0, 4), dtype=np.float64)
+            scores = np.zeros((0,), dtype=np.float64)
+            cls_ids = np.zeros((0,), dtype=np.int64)
+
+        detections[img_path.stem] = ImageDetections(
+            image_id=img_path.stem,
+            boxes_xyxy=xyxy,
+            scores=scores,
+            class_ids=cls_ids,
+        )
+
+    lat_arr = np.asarray(latencies_ms, dtype=np.float64)
+    mean_ms = float(np.mean(lat_arr))
+    latency_stats = {
+        "num_images": len(image_paths),
+        "warmup_images": warmup_count,
+        "batch_size": 1,
+        "imgsz": imgsz,
+        "mean_ms": round(mean_ms, 3),
+        "p50_ms": round(float(np.percentile(lat_arr, 50)), 3),
+        "p95_ms": round(float(np.percentile(lat_arr, 95)), 3),
+        "fps": round(1000.0 / mean_ms, 2) if mean_ms > 0 else 0.0,
+        **_device_info(),
+    }
+    return detections, latency_stats
+
+
+def _read_split_manifest_meta() -> dict[str, Any] | None:
+    manifest_path = paths.SPLITS / "split_manifest.json"
+    if not manifest_path.is_file():
+        return None
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    return {
+        "counts": manifest.get("counts"),
+        "sha256": manifest.get("sha256"),
+        "sequence_overlaps": manifest.get("sequence_overlaps"),
+        "test_dev_sequence_overlaps": manifest.get("test_dev_sequence_overlaps"),
+    }
+
+
 def evaluate_detector(
     weights_path: Path | str | None = None,
     config_path: Path | str = "configs/eval/default.yaml",
@@ -37,8 +157,10 @@ def evaluate_detector(
     conf: float | None = None,
     imgsz: int | None = None,
     visualize: bool = False,
-) -> Any:
-    """Evaluate a trained YOLO checkpoint on ``val`` or ``test_dev``."""
+    compare_ultralytics: bool = False,
+    use_ignored_regions: bool | None = None,
+) -> dict[str, Any]:
+    """Evaluate a YOLO checkpoint with COCO size buckets, ignored-region masking, and latency."""
     from ultralytics import YOLO
 
     config = load_eval_config(config_path)
@@ -57,49 +179,149 @@ def evaluate_detector(
         raise ValueError(
             f"Unsupported split {requested_split!r}; expected one of {sorted(SPLIT_MAP)}."
         )
-    ultralytics_split = SPLIT_MAP[requested_split]
-
-    template_yaml = paths.resolve_config_path(config["data_yaml"])
-    runtime_data_yaml = paths.write_ultralytics_data_yaml(template_path=template_yaml)
+    split_subdir = SPLIT_MAP[requested_split]
 
     conf_threshold = float(conf) if conf is not None else float(config["conf"])
+    eval_iou = float(config.get("iou", 0.7))
+    eval_max_det = int(config.get("max_det", 500))
     eval_imgsz = int(imgsz) if imgsz is not None else int(config["imgsz"])
+    mask_ignored = (
+        bool(use_ignored_regions)
+        if use_ignored_regions is not None
+        else bool(config.get("use_ignored_regions", True))
+    )
+    ignore_ioa_thresh = float(config.get("ignore_ioa_thresh", 0.5))
+    cm_conf = float(config.get("cm_conf", 0.25))
+    cm_iou = float(config.get("cm_iou", 0.5))
+    warmup_images = int(config.get("warmup_images", 10))
 
-    model = YOLO(str(resolved_weights))
-    metrics = model.val(
-        data=str(runtime_data_yaml),
-        split=ultralytics_split,
-        imgsz=eval_imgsz,
-        batch=int(config.get("batch", 4)),
-        conf=conf_threshold,
-        iou=float(config.get("iou", 0.7)),
-        max_det=int(config.get("max_det", 500)),
-        plots=bool(config.get("plots", True)),
-        save_json=bool(config.get("save_json", True)),
-        verbose=True,
+    split_images_dir = paths.DATASET / "images" / split_subdir
+    image_paths = sorted(
+        p
+        for p in split_images_dir.iterdir()
+        if p.is_file() and p.suffix.lower() in {".jpg", ".jpeg", ".png"}
+    )
+    if not image_paths:
+        raise FileNotFoundError(f"No images found in {split_images_dir}")
+
+    gt_by_id = load_yolo_ground_truth(
+        dataset_dir=paths.DATASET,
+        ignored_regions_dir=paths.IGNORED_REGIONS,
+        split=split_subdir,
     )
 
+    model = YOLO(str(resolved_weights))
+    det_by_id, latency_stats = collect_ultralytics_predictions(
+        model=model,
+        image_paths=image_paths,
+        imgsz=eval_imgsz,
+        conf=conf_threshold,
+        iou=eval_iou,
+        max_det=eval_max_det,
+        warmup_images=warmup_images,
+    )
+
+    metrics = evaluate_detections(
+        gt_by_id=gt_by_id,
+        det_by_id=det_by_id,
+        class_names=list(VisDroneConverter.CLASS_NAMES),
+        max_det=eval_max_det,
+        use_ignored_regions=mask_ignored,
+        ignore_ioa_thresh=ignore_ioa_thresh,
+        cm_conf=cm_conf,
+        cm_iou=cm_iou,
+    )
+
+    unmasked_summary: dict[str, Any] | None = None
+    if mask_ignored:
+        unmasked_full = evaluate_detections(
+            gt_by_id=gt_by_id,
+            det_by_id=det_by_id,
+            class_names=list(VisDroneConverter.CLASS_NAMES),
+            max_det=eval_max_det,
+            use_ignored_regions=False,
+            ignore_ioa_thresh=ignore_ioa_thresh,
+            cm_conf=cm_conf,
+            cm_iou=cm_iou,
+        )
+        unmasked_summary = {
+            k: unmasked_full["overall"][k]
+            for k in ("mAP50", "mAP50_95", "AP_S", "AP_M", "AP_L", "recall50")
+        }
+
+    ultralytics_crosscheck: dict[str, Any] | None = None
+    if compare_ultralytics:
+        template_yaml = paths.resolve_config_path(config["data_yaml"])
+        runtime_data_yaml = paths.write_ultralytics_data_yaml(template_path=template_yaml)
+        ultra_metrics = model.val(
+            data=str(runtime_data_yaml),
+            split=ULTRALYTICS_SPLIT_MAP[split_subdir],
+            imgsz=eval_imgsz,
+            batch=int(config.get("batch", 4)),
+            conf=conf_threshold,
+            iou=eval_iou,
+            max_det=eval_max_det,
+            plots=False,
+            save_json=False,
+            verbose=False,
+        )
+        ultralytics_crosscheck = {
+            "mAP50": round(float(ultra_metrics.box.map50), 6),
+            "mAP50_95": round(float(ultra_metrics.box.map), 6),
+            "precision": round(float(ultra_metrics.box.mp), 6),
+            "recall": round(float(ultra_metrics.box.mr), 6),
+        }
+
     if visualize:
-        image_subdir = "test_dev" if ultralytics_split == "test" else "val"
-        split_images_dir = paths.DATASET / "images" / image_subdir
-        if split_images_dir.exists():
-            split_images = sorted(split_images_dir.glob("*.jpg"))
-            n_samples = min(int(config.get("visualize_count", 10)), len(split_images))
-            sample_images = random.sample(split_images, n_samples)
+        n_samples = min(int(config.get("visualize_count", 10)), len(image_paths))
+        sample_images = random.sample(image_paths, n_samples)
+        output_dir = paths.PREDICTIONS
+        paths.ensure_dirs(output_dir)
+        for img_path in sample_images:
+            model.predict(
+                source=str(img_path),
+                imgsz=eval_imgsz,
+                conf=conf_threshold,
+                iou=eval_iou,
+                max_det=eval_max_det,
+                save=True,
+                project=str(output_dir),
+                name="visualizations",
+                exist_ok=True,
+                verbose=False,
+            )
 
-            output_dir = paths.PREDICTIONS
-            paths.ensure_dirs(output_dir)
-            for img_path in sample_images:
-                model.predict(
-                    source=str(img_path),
-                    imgsz=eval_imgsz,
-                    conf=conf_threshold,
-                    iou=float(config.get("iou", 0.7)),
-                    max_det=int(config.get("max_det", 500)),
-                    save=True,
-                    project=str(output_dir),
-                    name="visualizations",
-                    exist_ok=True,
-                )
+    run_tag = (
+        f"{resolved_weights.parent.parent.name}_{split_subdir}_"
+        f"{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+    )
+    report_dir = paths.RUNS_PROJECT / "eval" / run_tag
+    report_dir.mkdir(parents=True, exist_ok=True)
+    report_path = report_dir / "metrics.json"
 
-    return metrics
+    report: dict[str, Any] = {
+        "timestamp": datetime.now().isoformat(),
+        "git_commit": get_git_commit_hash(),
+        "weights": str(resolved_weights),
+        "split": split_subdir,
+        "split_manifest": _read_split_manifest_meta(),
+        "config": {
+            "config_path": str(paths.resolve_config_path(config_path)),
+            "imgsz": eval_imgsz,
+            "conf": conf_threshold,
+            "iou": eval_iou,
+            "max_det": eval_max_det,
+            "use_ignored_regions": mask_ignored,
+            "ignore_ioa_thresh": ignore_ioa_thresh,
+            "cm_conf": cm_conf,
+            "cm_iou": cm_iou,
+        },
+        "latency": latency_stats,
+        "metrics": metrics,
+        "unmasked_summary": unmasked_summary,
+        "ultralytics_crosscheck": ultralytics_crosscheck,
+        "report_path": str(report_path),
+    }
+
+    report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    return report

@@ -9,6 +9,11 @@ plots: true
 save_json: true
 visualize_count: 10
 seed: 42
+warmup_images: 10
+use_ignored_regions: true
+ignore_ioa_thresh: 0.5
+cm_conf: 0.25
+cm_iou: 0.5
 
 tiling:
   enabled: false

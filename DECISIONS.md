@@ -42,3 +42,15 @@ Single source of truth for project development context, historical baselines, an
 
 - **Context:** Mixing historical context into `AGENTS.md` bloats always-on agent rules, while local-only checks do not guard pushes.
 - **Decision:** Separate operational rules (`AGENTS.md`) from project history/ADRs (`DECISIONS.md`); use atomic Conventional Commits on `main` gated on explicit human review; pin `ruff` rules in `pyproject.toml`; add `.editorconfig` and a CPU-only GitHub Actions workflow (`.github/workflows/ci.yml`) running `ruff check` and `pytest -m "not integration"`.
+
+## D-007 (2026-12): Granular Detection Evaluator & Honest v1 Baseline on Official `val`
+
+- **Context:** The v1 `yolov8s` baseline (`36.35%` mAP@0.5 / `21.21%` mAP@0.5:0.95) was measured on a leaked 322-image split of `DET-test-dev` without size-bucketed AP, ignored-region masking, confusion breakdowns, or GPU latency.
+- **Decision:** Implemented a pure-NumPy COCO-style evaluator (`src/visdrone/evaluation/det_metrics.py`) supporting `AP_S`/`AP_M`/`AP_L`, VisDrone ignored-region FP masking (`IoA >= 0.5`), 11×11 confusion matrices, and synchronized single-image (`batch=1`) RTX 3060 timing in `evaluator.py`.
+- **Recorded Honest v1 Baseline (official `DET-val`, `548` images, `38,759` GT boxes: `26,586` small / `11,105` medium / `1,068` large; `imgsz=640`, `conf=0.001`):**
+  - **Ignored-masked COCO 101-pt:** `mAP@0.5 = 23.48%`, `mAP@0.5:0.95 = 13.09%`, `Recall@0.5 = 40.35%`, `AP_S = 6.76%`, `AP_M = 20.71%`, `AP_L = 30.69%` (`AP50_S = 15.38%`, `AP50_M = 35.92%`, `AP50_L = 40.73%`).
+  - **Unmasked:** `mAP@0.5 = 23.02%`, `mAP@0.5:0.95 = 12.91%`, `AP_S = 6.58%`.
+  - **Ultralytics `model.val()` (`rect=True`, continuous PR):** `mAP@0.5 = 26.17%`, `mAP@0.5:0.95 = 14.30%`, `P = 37.69%`, `R = 30.06%`.
+  - **Latency (RTX 3060 Laptop GPU, `batch=1`, `imgsz=640`, `warmup=10`):** `mean = 28.45 ms`, `p50 = 26.40 ms`, `p95 = 39.00 ms` (`35.15 FPS`).
+  - **Key Failure Modes:** Severe small-object bottleneck (`AP_S = 6.76%` across 68.6% of GT), rare/thin classes (`bicycle` 3.99%, `awning-tricycle` 9.13%, `tricycle` 10.79% AP@0.5), and fine-grained confusions at `conf=0.25` (`van -> car`: 809, `motor -> bicycle`: 248, `pedestrian -> people`: 239, `people -> pedestrian`: 216).
+

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 
-from visdrone.data import VisDroneConverter
 from visdrone.evaluation import evaluate_detector
 
 
@@ -30,25 +29,104 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Save sample prediction visualizations.",
     )
+    parser.add_argument(
+        "--compare-ultralytics",
+        action="store_true",
+        help="Also run Ultralytics model.val() to cross-check AP numbers.",
+    )
+    parser.add_argument(
+        "--no-ignored-mask",
+        action="store_true",
+        help="Disable VisDrone ignored-region FP masking.",
+    )
     return parser.parse_args()
+
+
+def _fmt_pct(val: float | None) -> str:
+    if val is None:
+        return "n/a"
+    return f"{val * 100:.2f}%"
 
 
 def main() -> None:
     args = parse_args()
-    metrics = evaluate_detector(
+    report = evaluate_detector(
         weights_path=args.weights,
         config_path=args.config,
         split=args.split,
         conf=args.conf,
         imgsz=args.imgsz,
         visualize=args.visualize,
+        compare_ultralytics=args.compare_ultralytics,
+        use_ignored_regions=False if args.no_ignored_mask else None,
     )
-    print(f"mAP@0.5:      {metrics.box.map50:.4f} ({metrics.box.map50 * 100:.2f}%)")
-    print(f"mAP@0.5:0.95: {metrics.box.map:.4f} ({metrics.box.map * 100:.2f}%)")
-    print(f"Precision:    {metrics.box.mp:.4f}")
-    print(f"Recall:       {metrics.box.mr:.4f}")
-    for name, ap in zip(VisDroneConverter.CLASS_NAMES, metrics.box.ap50, strict=True):
-        print(f"  {name:18s}: {ap:.4f} ({ap * 100:.2f}%)")
+
+    overall = report["metrics"]["overall"]
+    latency = report["latency"]
+    per_class = report["metrics"]["per_class"]
+    confusions = report["metrics"]["confusion_matrix"]["top_class_confusions"]
+
+    print(f"\nEvaluation Report ({report['split']}, imgsz={report['config']['imgsz']})")
+    print(f"Weights: {report['weights']}")
+    print("-" * 64)
+    print(
+        f"Overall: mAP@0.5={_fmt_pct(overall['mAP50'])} | "
+        f"mAP@0.5:0.95={_fmt_pct(overall['mAP50_95'])} | "
+        f"Recall@0.5={_fmt_pct(overall['recall50'])}"
+    )
+    print(
+        f"Size buckets (AP@0.5:0.95): "
+        f"AP_S={_fmt_pct(overall['AP_S'])} | "
+        f"AP_M={_fmt_pct(overall['AP_M'])} | "
+        f"AP_L={_fmt_pct(overall['AP_L'])}"
+    )
+    print(
+        f"Size buckets (AP@0.5):      "
+        f"AP50_S={_fmt_pct(overall['AP50_S'])} | "
+        f"AP50_M={_fmt_pct(overall['AP50_M'])} | "
+        f"AP50_L={_fmt_pct(overall['AP50_L'])}"
+    )
+    print(
+        f"Latency ({latency['gpu_name']}, batch=1): "
+        f"mean={latency['mean_ms']:.2f} ms | "
+        f"p50={latency['p50_ms']:.2f} ms | "
+        f"p95={latency['p95_ms']:.2f} ms | "
+        f"FPS={latency['fps']:.1f}"
+    )
+
+    if report["unmasked_summary"] is not None:
+        unm = report["unmasked_summary"]
+        print(
+            f"Unmasked (no ignored-region filter): "
+            f"mAP@0.5={_fmt_pct(unm['mAP50'])} | "
+            f"mAP@0.5:0.95={_fmt_pct(unm['mAP50_95'])} | "
+            f"AP_S={_fmt_pct(unm['AP_S'])}"
+        )
+
+    if report["ultralytics_crosscheck"] is not None:
+        ult = report["ultralytics_crosscheck"]
+        print(
+            f"Ultralytics model.val() cross-check: "
+            f"mAP@0.5={_fmt_pct(ult['mAP50'])} | "
+            f"mAP@0.5:0.95={_fmt_pct(ult['mAP50_95'])} | "
+            f"P={_fmt_pct(ult['precision'])} | R={_fmt_pct(ult['recall'])}"
+        )
+
+    print("\nPer-Class Metrics:")
+    for name, stats in per_class.items():
+        print(
+            f"  {name:16s} (gt={stats['gt_count']:5d}): "
+            f"AP@0.5={_fmt_pct(stats['ap50']):>7s} | "
+            f"AP@0.5:0.95={_fmt_pct(stats['ap50_95']):>7s} | "
+            f"R@0.5={_fmt_pct(stats['recall50']):>7s}"
+        )
+
+    if confusions:
+        print("\nTop Inter-Class Confusions (GT -> Pred):")
+        for item in confusions[:5]:
+            print(f"  {item['gt']:16s} -> {item['pred']:16s}: {item['count']}")
+
+    print(f"\nSaved JSON report: {report['report_path']}")
 
 
 if __name__ == "__main__":
